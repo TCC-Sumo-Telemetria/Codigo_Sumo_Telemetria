@@ -10,8 +10,8 @@
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
 
-#define WIFI_SSID ""
-#define WIFI_PASS ""
+#define WIFI_SSID "S23 de Heloisa Goulart"
+#define WIFI_PASS "heloisa2"
 #define MAX_RETRY 5
 
 #define WIFI_CONNECTED_BIT (1<<0)

@@ -1,26 +1,23 @@
 #include "Detectors.hpp"
 
 const std::map<unsigned int, unsigned int> sensor_to_bit = {
-  {S1, S1_BIT}, {S2, S2_BIT}, {S3, S3_BIT}, {S4, S4_BIT}
+  {S1, S1_BIT}, {S2, S2_BIT}, {S3, S3_BIT}, {S4, S4_BIT}, {S5, S5_BIT}, {S6, S6_BIT}, {S7, S7_BIT}
 };
 
 const unsigned int qtr_bits[QTR_COUNT] = {QTR1_BIT, QTR2_BIT};
 
-Detector::Detector(){
-  event_group = xEventGroupCreate();
-}
-
-EnemyDetector::EnemyDetector(){
+bool EnemyDetector::Init(){
   for (const auto &[sensor, _] : sensor_to_bit){
     pinMode(sensor, INPUT);
   }
+  return Detector::Init();
 }
 
 void EnemyDetector::Detect(){
-  for (const auto &[sensor, bit] : sensor_to_bit){
-    if (digitalRead(sensor)) xEventGroupSetBits(event_group, bit);
-    else xEventGroupClearBits(event_group, bit);
-  }
+  EventBits_t set = 0;
+  for (const auto &[sensor, bit] : sensor_to_bit) if (digitalRead(sensor)) set |= bit;
+  xEventGroupClearBits(event_group, S1_BIT|S2_BIT|S3_BIT|S4_BIT|S5_BIT|S6_BIT|S7_BIT);
+  xEventGroupSetBits(event_group, set);
 };
 
 LineDetector::LineDetector(){

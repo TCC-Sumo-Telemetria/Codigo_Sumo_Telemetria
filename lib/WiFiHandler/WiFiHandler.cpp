@@ -40,7 +40,7 @@ esp_err_t WiFiHandler::Connect(){
   ESP_ERROR_CHECK(esp_netif_init());
 
   ESP_ERROR_CHECK(esp_event_loop_create_default());
-  esp_netif_create_default_wifi_sta();
+  esp_netif_t *netif = esp_netif_create_default_wifi_sta();
 
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -68,6 +68,12 @@ esp_err_t WiFiHandler::Connect(){
   /* xEventGroupWaitBits() returns the bits before the call returned, hence we can test which event actually
     * happened. */
   if (bits & WIFI_CONNECTED_BIT) {
+    esp_netif_ip_info_t ip_info;
+    if (esp_netif_get_ip_info(netif, &ip_info) == ESP_OK) {
+      Serial.printf("IP:      " IPSTR "\n", IP2STR(&ip_info.ip));
+      Serial.printf("Gateway: " IPSTR "\n", IP2STR(&ip_info.gw));
+      Serial.printf("Mascara: " IPSTR "\n", IP2STR(&ip_info.netmask));
+    }
     Serial.println("Connected!");
     return ESP_OK;
   } else if (bits & WIFI_FAIL_BIT) {

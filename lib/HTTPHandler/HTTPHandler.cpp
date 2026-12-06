@@ -77,18 +77,23 @@ esp_err_t HTTPHandler::SendTelemetryData(char* base64_buf){
   char res_buf[MAX_HTTP_OUTPUT_BUFFER + 1] = {0};
   config->user_data = res_buf;
   client = esp_http_client_init(config);
-  esp_http_client_set_url(client, "http://" API_URL "/post-round");
+  esp_http_client_set_url(client, "http://" API_URL ":" API_PORT_STR "/post-round");
   esp_http_client_set_method(client, HTTP_METHOD_POST);
   esp_http_client_set_header(client, "Content-Type", "application/json");
   esp_http_client_set_post_field(client, base64_buf, strlen(base64_buf));
-  return esp_http_client_perform(client);
+  esp_err_t err = esp_http_client_perform(client);
+  Serial.printf("HTTP status=%d, content_len=%lld\n",
+                esp_http_client_get_status_code(client),
+                esp_http_client_get_content_length(client));
+                Serial.println(res_buf);
+  return err;
 }
 
 esp_err_t HTTPHandler::CloseMatch(){
   char res_buf[MAX_HTTP_OUTPUT_BUFFER + 1] = {0};
   config->user_data = res_buf;
   client = esp_http_client_init(config);
-  esp_http_client_set_url(client, "http://" API_URL "/close-current-match");
+  esp_http_client_set_url(client, "http://" API_URL ":" API_PORT_STR "/close-current-match");
   esp_http_client_set_method(client, HTTP_METHOD_POST);
   esp_http_client_set_header(client, "Content-Type", "application/json");
   return esp_http_client_perform(client);

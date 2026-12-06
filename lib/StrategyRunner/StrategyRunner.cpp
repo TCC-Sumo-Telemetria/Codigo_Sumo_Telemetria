@@ -1,7 +1,7 @@
 #include "StrategyRunner.hpp"
 
-StrategyRunner::StrategyRunner(){
-  motor_handle.setupADC(PWM_CH1, PWM_FREQ, PWM_RES, PWM_CH2, PWM_FREQ, PWM_RES);
+StrategyRunner::StrategyRunner(MotorHandler *mh){
+  motor_handle = mh;
 }
 
 void StrategyRunner::RunStrategy(StateMachine &state_machine){
@@ -21,7 +21,7 @@ void StrategyRunner::RunStrategy(StateMachine &state_machine){
 void StrategyRunner::SearchLeft(StateMachine &state_machine){
   state_machine.UpdateState();
   if (state_machine.states.sensor_state == SensorState::kNone && state_machine.states.fight_state == FightState::kFighting){
-    motor_handle.setSpeeds(speeds.at(MotorSpeeds::kLeftSlow).first, speeds.at(MotorSpeeds::kLeftSlow).second);
+    motor_handle->SetTarget(60, Direction::kBackward, 60, Direction::kForward);
   }
   else{
     if (state_machine.states.fight_state == FightState::kFighting){
@@ -33,7 +33,7 @@ void StrategyRunner::SearchLeft(StateMachine &state_machine){
 void StrategyRunner::SearchRight(StateMachine &state_machine){
   state_machine.UpdateState();
   if (state_machine.states.sensor_state == SensorState::kNone && state_machine.states.fight_state == FightState::kFighting){
-    motor_handle.setSpeeds(speeds.at(MotorSpeeds::kRightSlow).first, speeds.at(MotorSpeeds::kRightSlow).second);
+    motor_handle->SetTarget(60, Direction::kForward, 60, Direction::kBackward);
   }
   else{
     if (state_machine.states.fight_state == FightState::kFighting){
@@ -42,49 +42,42 @@ void StrategyRunner::SearchRight(StateMachine &state_machine){
   }
 }
 
-// essa bomba vai ter que ser trocada de contexto pra fazer a telemetria. Puta merda...
 void StrategyRunner::FollowEnemy(StateMachine &state_machine){
-  std::pair<int, int> speed = speeds.at(MotorSpeeds::kForwardSlow);
   if (state_machine.states.fight_state == FightState::kFighting){
     state_machine.UpdateState();
     if (state_machine.states.qtr_state != QTRState::kNone){
       switch (state_machine.states.qtr_state){
         case QTRState::kLeft:
-          motor_handle.setSpeeds(speeds.at(MotorSpeeds::kRightFast).first, speeds.at(MotorSpeeds::kRightFast).second);
+          motor_handle->SetTarget(80, Direction::kBackward, 80, Direction::kForward);
           break;
         case QTRState::kRight:
-          motor_handle.setSpeeds(speeds.at(MotorSpeeds::kLeftFast).first, speeds.at(MotorSpeeds::kLeftFast).second);
+          motor_handle->SetTarget(80, Direction::kForward, 80, Direction::kBackward);
           break;
         case QTRState::kBoth:
-          motor_handle.setSpeeds(speeds.at(MotorSpeeds::kReverseFast).first, speeds.at(MotorSpeeds::kReverseFast).second);
+          motor_handle->SetTarget(80, Direction::kBackward, 80, Direction::kBackward);
           break;
       }
     }
     else{
       switch (state_machine.states.sensor_state){
         case SensorState::kFront:
-          speed = speeds.at(MotorSpeeds::kForwardFast);
+          motor_handle->SetTarget(100, Direction::kBackward, 100, Direction::kBackward);
           break;
         case SensorState::kFrontLeft:
-          speed = speeds.at(MotorSpeeds::kLeftSlow);
+          motor_handle->SetTarget(80, Direction::kBackward, 90, Direction::kForward);
           break;
         case SensorState::kFrontRight:
-          speed = speeds.at(MotorSpeeds::kRightSlow);
+          motor_handle->SetTarget(90, Direction::kForward, 80, Direction::kBackward);
           break;
         case SensorState::kLeft:
-          speed = speeds.at(MotorSpeeds::kLeftFast);
+          motor_handle->SetTarget(80, Direction::kBackward, 90, Direction::kBackward);
           break;
         case SensorState::kRight:
-          speed = speeds.at(MotorSpeeds::kRightFast);
+          motor_handle->SetTarget(90, Direction::kForward, 80, Direction::kBackward);
           break;
         case SensorState::kNone:
           break;
       }
-      motor_handle.setSpeeds(speed.first, speed.second);
     }
   }
-}
-
-void StrategyRunner::SetMotors(MotorSpeeds m){
-  motor_handle.setSpeeds(speeds.at(m).first, speeds.at(m).second); 
 }

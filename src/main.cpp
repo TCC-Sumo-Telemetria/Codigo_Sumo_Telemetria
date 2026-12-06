@@ -1,11 +1,10 @@
 #define DECODE_SONY
 
 #include <Arduino.h>
-#include <QTRSensors.h>
 #include "GlobalDefs.hpp"
 #include "Detectors.hpp"
 #include "StateMachine.hpp"
-#include "Itamotorino.h"
+#include "MotorHandler.hpp"
 #include "FileHandler.hpp"
 #include "NVSHandler.hpp"
 #include "WiFiHandler.hpp"
@@ -15,16 +14,14 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_littlefs.h>
+#include <IRremote.hpp>
 
-SemaphoreHandle_t motor_telemetry_semaphore = xSemaphoreCreateMutex();
 
+SemaphoreHandle_t motor_telemetry_semaphore;
 EnemyDetector enemy_detector;
 LineDetector line_detector;
 StateMachine state_machine;
-StrategyRunner strategy_runner;
-HallSensorHandler hall_handler = HallSensorHandler();
-
-#include <IRremote.hpp>
+HallSensorHandler hall_handler;
 
 wifi_sta_config_t sta_config = {
   WIFI_SSID,
@@ -37,6 +34,7 @@ wifi_config_t wifi_config = {
 
 esp_http_client_config_t http_config = {
   .host = API_URL,
+  .port = API_PORT,
   .path = "/",
   .query= "esp"
 };
@@ -51,6 +49,66 @@ const esp_vfs_littlefs_conf_t vfs_config = {
   .dont_mount = false,
   .grow_on_mount = true
 };
+
+HalfBridgePins hip_a_1 = {
+  .hi_pin = AHI_1,
+  .lo_pin = ALI_1,
+};
+
+HalfBridgePins hip_a_2 = {
+  .hi_pin = AHI_2,
+  .lo_pin = ALI_2,
+};
+
+HalfBridgePins hip_b_1 = {
+  .hi_pin = BHI_1,
+  .lo_pin = BLI_1,
+};
+
+HalfBridgePins hip_b_2 = {
+  .hi_pin = BHI_2,
+  .lo_pin = BLI_2,
+};
+
+MotorPins motor_a_pins = {
+  .leg_a = hip_a_1,
+  .leg_b = hip_b_1, 
+  .dis_pin = -1
+};
+
+MotorPins motor_b_pins = {
+  .leg_a = hip_a_2,
+  .leg_b = hip_b_2, 
+  .dis_pin = -1
+};
+
+
+Motor motor_a = {
+  .pins = motor_a_pins,
+  .unit = MCPWM_UNIT_0,
+  .timer_a = MCPWM_TIMER_0,
+  .timer_b = MCPWM_TIMER_1,
+  .duty_cycle = 0,
+};
+
+Motor motor_b = {
+  .pins = motor_b_pins,
+  .unit = MCPWM_UNIT_1,
+  .timer_a = MCPWM_TIMER_0,
+  .timer_b = MCPWM_TIMER_1,
+  .duty_cycle = 0,
+};
+
+mcpwm_config_t cfg = {
+  .frequency = PWM_FREQ,
+  .cmpr_a = CMPR_A,
+  .cmpr_b = CMPR_B,
+  .duty_mode = MCPWM_DUTY_MODE_0,
+  .counter_mode = MCPWM_UP_COUNTER,
+};
+
+MotorHandler motor_handle = MotorHandler(&cfg, &motor_a, &motor_b);
+StrategyRunner strategy_runner = StrategyRunner(&motor_handle);
 
 NVSHandler qtr_info = NVSHandler("QTR");
 FileHandler file_handle = FileHandler(&vfs_config);
@@ -71,23 +129,38 @@ esp_err_t PutRPMsInBuffer(char **buf);
 esp_err_t PutEventBitsInBuffer(char **buf, EventBits_t bits, unsigned int size, bool is_last);
 esp_err_t PutAllDataInBuffer(char **buf);
 
+int64_t task_time_spent = 0;
+
 void setup() {
   Serial.begin(115200);
-  while (!Serial) {;}
+  uint32_t t0 = millis();
+  while (!Serial && millis() - t0 < 2000) delay(10);
+  Serial.setTxTimeoutMs(0);
+  Serial.printf("Reset reason: %d\n", (int)esp_reset_reason());
+  if (motor_handle.Init() != ESP_OK) Serial.println("Falha ao iniciar MCPWM");
+  motor_telemetry_semaphore = xSemaphoreCreateMutex();
+  Serial.println("Created semaphore");
+  hall_handler =  HallSensorHandler();
+  Serial.println("Created Hall Handler");
   disableCore0WDT();
   disableCore1WDT();
   Serial.println("Disabled core watchdogs");
-  state_machine = StateMachine(enemy_detector.event_group, line_detector.event_group);
+  
   Serial.println("Started detectors");
   hall_handler.Init();
   Serial.println("Started strategy runner and hall sensor handler");
+  enemy_detector.Init();
+  Serial.println("Started Enemy Detector");
+  line_detector.Init();
+  Serial.println("Started Line Detector");
+  state_machine = StateMachine(enemy_detector.event_group, line_detector.event_group);
   
   if (qtr_info.StartStorage(NVS_READWRITE) == ESP_OK){
     line_detector.Calibrate(QTRCalibrate::kCalibrate, qtr_info);
   }
 
   Serial.println("Calibrated sensors");
-  IrReceiver.begin(IR_PIN, true, LED_BUILTIN);
+  IrReceiver.begin(IR_PIN, true, 21);
   IrReceiver.enableIRIn();
   file_handle.Mount();
   esp_littlefs_format("storage");
@@ -95,6 +168,13 @@ void setup() {
   xTaskCreatePinnedToCore(SensorsTask, "sensor_task", MAX_STACK_DEPTH, NULL, 1, &sensing_task_handle, 0);
   xTaskCreatePinnedToCore(MotorsTask, "motors_task", MAX_STACK_DEPTH, NULL, 1, &motor_task_handle, 1);
   xTaskCreatePinnedToCore(TelemetryTask, "telemetry_task", MAX_STACK_DEPTH, NULL, 1, &telemetry_task_handle, 1);
+  if (file_handle.file == NULL){
+    if (file_handle.OpenFile("data.csv", "w+") == ESP_OK){
+      file_handle.Write("Timestamp,RPM1,RPM2,S1,S2,S3,S4,S5,S6,S7,QTR1,QTR2\n");
+    }
+    else Serial.println("Couldn't open file");
+  }
+  task_time_spent = esp_timer_get_time(); 
 }
 
 void loop() {
@@ -103,8 +183,9 @@ void loop() {
 void SensorsTask(void *pvParameters){
   for (;;){
     if (IrReceiver.decode()){
+      Serial.println(IrReceiver.decodedIRData.command);
       IrReceiver.resume();
-      state_machine.ResolveIRReceiver(IrReceiver.decodedIRData.command);
+      if (IrReceiver.decodedIRData.protocol == SONY) state_machine.ResolveIRReceiver(IrReceiver.decodedIRData.command);
     }
     if (state_machine.states.fight_state == FightState::kFighting){
       enemy_detector.Detect();
@@ -116,37 +197,49 @@ void SensorsTask(void *pvParameters){
 
 void MotorsTask(void *pvParameters){
   for (;;){
-    if (xSemaphoreTake(motor_telemetry_semaphore, pdMS_TO_TICKS(30))){
+    if (xSemaphoreTake(motor_telemetry_semaphore, pdMS_TO_TICKS(0))){
+      Serial.print("[TELEMETRY -> MOTORS] Time consumed through context switch: ");
+      Serial.println(esp_timer_get_time() - task_time_spent);
+      task_time_spent = esp_timer_get_time();
+      Serial.println(esp_timer_get_time() - task_time_spent);
       if (state_machine.states.robot_task == RobotTask::kRunMatches &&
           state_machine.states.fight_state == FightState::kFighting){
         strategy_runner.RunStrategy(state_machine);
       }
       if (state_machine.states.fight_state == FightState::kStop){
-        strategy_runner.SetMotors(MotorSpeeds::kStopped);
+        motor_handle.EmergencyStop();
         vTaskDelete(motor_task_handle);
       }
+      Serial.print("[MOTORS] Time consumed on task execution: ");
+      Serial.println(esp_timer_get_time() - task_time_spent);
+      task_time_spent = esp_timer_get_time();
       xSemaphoreGive(motor_telemetry_semaphore);
     }
     else{
       if (state_machine.states.fight_state == FightState::kStop){
-        strategy_runner.SetMotors(MotorSpeeds::kStopped);
+        motor_handle.EmergencyStop();
         vTaskDelete(motor_task_handle);
         return;
       }
       else Serial.println("Blocked by TelemetryTask.");
     }
-    vTaskDelay(pdMS_TO_TICKS(10));
+    motor_handle.Update();
+    static uint32_t n = 0;
+    vTaskDelay(pdMS_TO_TICKS(1)); 
   }
 }
 
 void TelemetryTask(void *pvParameters){
   for (;;){
-    if (xSemaphoreTake(motor_telemetry_semaphore, pdMS_TO_TICKS(30))){
+    if (xSemaphoreTake(motor_telemetry_semaphore, pdMS_TO_TICKS(0))){
+      Serial.print("[MOTORS -> TELEMETRY] Time consumed through context switch: ");
+      Serial.println(esp_timer_get_time() - task_time_spent);
+      task_time_spent = esp_timer_get_time();
       if (state_machine.states.robot_task == RobotTask::kRunMatches && 
           state_machine.states.fight_state == FightState::kFighting){
         if (file_handle.file == NULL){
           if (file_handle.OpenFile("data.csv", "w+") == ESP_OK){
-            file_handle.Write("Timestamp,RPM1,RPM2,S1,S2,S3,S4,QTR1,QTR2\n");
+            file_handle.Write("Timestamp,RPM1,RPM2,S1,S2,S3,S4,S5,S6,S7,QTR1,QTR2\n");
           }
           else Serial.println("Couldn't open file");
         }
@@ -166,8 +259,12 @@ void TelemetryTask(void *pvParameters){
         Serial.println("Kills task");
         // passar o controle para a tarefa de wifi
         xTaskCreatePinnedToCore(FileSendTask, "file_send_task", MAX_STACK_DEPTH, NULL, 1, &file_send_handle, 1);
-        vTaskDelete(telemetry_task_handle);
+        xSemaphoreGive(motor_telemetry_semaphore);
+        vTaskDelete(NULL);
       }
+      Serial.print("[TELEMETRY] Time consumed on task execution: ");
+      Serial.println(esp_timer_get_time() - task_time_spent);
+      task_time_spent = esp_timer_get_time();
       xSemaphoreGive(motor_telemetry_semaphore);
     }
     else{
@@ -179,7 +276,7 @@ void TelemetryTask(void *pvParameters){
       }
       else Serial.println("Blocked by Motors Task");
     }
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    vTaskDelay(pdMS_TO_TICKS(1));
   }
 }
 
@@ -290,7 +387,7 @@ esp_err_t PutEventBitsInBuffer(char **buf, EventBits_t bits, unsigned int size, 
 esp_err_t PutAllDataInBuffer(char **buf){
   if (PutTimestampInBuffer(buf) != ESP_OK) return ESP_FAIL;
   if (PutRPMsInBuffer(buf) != ESP_OK) return ESP_FAIL;
-  if (PutEventBitsInBuffer(buf, xEventGroupGetBits(enemy_detector.event_group), 4, false) != ESP_OK) return ESP_FAIL;
+  if (PutEventBitsInBuffer(buf, xEventGroupGetBits(enemy_detector.event_group), 7, false) != ESP_OK) return ESP_FAIL;
   if (PutEventBitsInBuffer(buf, xEventGroupGetBits(line_detector.event_group), 2, true) != ESP_OK) return ESP_FAIL;
   return ESP_OK;
 }

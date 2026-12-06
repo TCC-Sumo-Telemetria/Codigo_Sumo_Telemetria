@@ -1,6 +1,6 @@
 #include "StateMachine.hpp"
 
-constexpr EventBits_t sensor_bits = S1_BIT | S2_BIT | S3_BIT | S4_BIT;
+constexpr EventBits_t sensor_bits = S1_BIT | S2_BIT | S3_BIT | S4_BIT | S5_BIT | S6_BIT | S7_BIT;
 
 const std::map<uint16_t, FightState> command_to_fight_state = {
   {static_cast<uint16_t>(FightState::kStandby), FightState::kStandby}, 
@@ -32,8 +32,8 @@ void StateMachine::ResolveIRReceiver(uint16_t command){
     if (command_to_fight_state.find(command) != command_to_fight_state.end()){
       switch (command_to_fight_state.find(command)->second){
         case FightState::kStop:
-          states.fight_state = FightState::kStop;
-          states.robot_task = RobotTask::kSendData;
+          states.robot_task  = RobotTask::kSendData;
+          states.fight_state = FightState::kStop; 
           break;
         default:
           if (states.fight_state == FightState::kStandby){
@@ -62,23 +62,29 @@ void StateMachine::UpdateSensorState(){
   detection_bits = xEventGroupWaitBits(detections, sensor_bits, pdFALSE, pdTRUE, pdMS_TO_TICKS(5));
 
   switch (detection_bits) {
-    case 0b0010:
-    case 0b0110:
-    case 0b0100:
+    case 0b0001000:
+    case 0b0011100:  
+    case 0b0011000:
+    case 0b0001100:
       states.sensor_state = SensorState::kFront;
       break;
-    case 0b0011:
+    case 0b0001111:
+    case 0b0000111:
       states.sensor_state = SensorState::kFrontLeft;
       break;
-    case 0b1100:
+    case 0b1111000:
+    case 0b1110000:
       states.sensor_state = SensorState::kFrontRight;
       break;
-    case 0b0001:
+    case 0b0000011:
+    case 0b0000001:
       states.sensor_state = SensorState::kLeft;
       break;
-    case 0b1000:
+    case 0b1100000:
+    case 0b1000000:
       states.sensor_state = SensorState::kRight;
     default:
+      states.sensor_state = SensorState::kNone;
       break;
   }
 }
@@ -86,7 +92,7 @@ void StateMachine::UpdateSensorState(){
 void StateMachine::UpdateQTRState(){
   if (line == nullptr) return;
 
-  line_bits = xEventGroupWaitBits(line, QTR1_BIT | QTR2_BIT, pdFALSE, pdTRUE, pdMS_TO_TICKS(5));
+  line_bits = xEventGroupWaitBits(line, QTR1_BIT | QTR2_BIT, pdFALSE, pdFALSE, pdMS_TO_TICKS(5));
 
   switch (line_bits){
     case 0b01:

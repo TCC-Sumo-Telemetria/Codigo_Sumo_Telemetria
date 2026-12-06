@@ -16,15 +16,19 @@ enum class QTRCalibrate : unsigned char {
 
 class Detector {
   public:
-    EventGroupHandle_t event_group;
-    Detector();
-    ~Detector() = default;
+    EventGroupHandle_t event_group = nullptr;
+    Detector() = default;
+    virtual ~Detector() { if (event_group) vEventGroupDelete(event_group); }
+    Detector(const Detector&) = delete;
+    Detector& operator=(const Detector&) = delete;
+    virtual bool Init() { event_group = xEventGroupCreate(); return event_group != nullptr; }
     virtual void Detect() = 0;
 };
 
 class EnemyDetector : public Detector {
   public:
-    EnemyDetector();
+    EnemyDetector() = default;
+    bool Init();
     void Detect() override; 
 };
 

@@ -1,3 +1,0 @@
-[submodule "lib/Itamotorino-esp32"]
-	path = lib/Itamotorino
-	url = https://github.com/facens-omegabotz/Itamotorino-esp32.git
